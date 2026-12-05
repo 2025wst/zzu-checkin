@@ -28,7 +28,7 @@ import android.provider.Settings;
 public final class Guard extends Service {
 
     private static final String CH_KEEP = "guard_keep";
-    private static final String CH_ALERT = "guard_alert";
+    private static final String CH_ALERT = "guard_alert2";
     private static final int ID_KEEP = 2101;
     private static final int ID_ALERT = 2102;
     private static final long CHECK_MS = 10 * 60 * 1000L;
@@ -181,8 +181,10 @@ public final class Guard extends Service {
         keep.setShowBadge(false);
         nm.createNotificationChannel(keep);
 
-        NotificationChannel alert = new NotificationChannel(CH_ALERT, "权限告警", NotificationManager.IMPORTANCE_HIGH);
-        alert.setDescription("无障碍被关掉时立刻提醒，否则当晚打不上卡");
+        NotificationChannel alert = new NotificationChannel(CH_ALERT, "权限告警", NotificationManager.IMPORTANCE_DEFAULT);
+        alert.setDescription("无障碍掉线时提醒（静音，不打断你）");
+        alert.setSound(null, null);
+        alert.enableVibration(false);
         alert.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         nm.createNotificationChannel(alert);
     }
