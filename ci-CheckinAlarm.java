@@ -39,6 +39,18 @@ public final class CheckinAlarm {
             {22, 0},
     };
 
+    /**
+     * 白天的"无障碍自检"时刻。
+     *
+     * 只做一件事：醒来读一下无障碍还连不连着，
+     * 掉了就发一条静音通知——不打卡、不打开界面、不切屏。
+     * 目的：白天就发现问题，而不是晚上 21:00 才发现。
+     */
+    private static final int[][] PROBE_TIMES = {
+            {9, 0},
+            {17, 0},
+    };
+
     private CheckinAlarm() {
     }
 
@@ -132,6 +144,11 @@ public final class CheckinAlarm {
             }
         }
 
+        try {
+            armProbe(ctx, am);
+        } catch (Throwable ignored) {
+        }
+
         CheckinStatus.appendLog("已排 " + TIMES.length + " 个闹钟：" + times
                 + "，最近一次 " + new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
                 .format(new Date(nearest)));
@@ -218,10 +235,47 @@ public final class CheckinAlarm {
         return PendingIntent.getBroadcast(ctx, REQ_BASE + slot, i, flags);
     }
 
+    /** 自检闹钟用的 PendingIntent（与打卡闹钟分开，互不覆盖）。 */
+    private static PendingIntent pendingProbe(Context ctx, int slot) {
+        Intent i = new Intent(ctx, CheckinReceiver.class);
+        i.setAction("com.zzu.checkin.PROBE");
+        i.putExtra("probe", true);
+        i.putExtra("slot", 100 + slot);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getBroadcast(ctx, REQ_BASE + 100 + slot, i, flags);
+    }
+
+    /** 排白天的自检闹钟（精确；失败降级为近似）。 */
+    private static void armProbe(Context ctx, AlarmManager am) {
+        for (int i = 0; i < PROBE_TIMES.length; i++) {
+            long at = atFor(PROBE_TIMES[i][0], PROBE_TIMES[i][1]);
+            PendingIntent pi = pendingProbe(ctx, i);
+            try {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            } catch (Throwable t) {
+                try {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
     /** 闹钟到点：先看今天打没打过，再决定要不要干活。 */
     public static class CheckinReceiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context context, Intent intent) {
+            // 白天自检：只查无障碍，不打卡、不弹界面
+            if (intent != null && intent.getBooleanExtra("probe", false)) {
+                boolean alive = Guard.checkAccessibility(context, true);
+                CheckinStatus.appendLog(alive ? "白天自检：无障碍正常" : "白天自检：无障碍掉线，已发提醒");
+                schedule(context);
+                return;
+            }
+
             int slot = intent != null ? intent.getIntExtra("slot", 0) : 0;
 
             boolean doneToday;
