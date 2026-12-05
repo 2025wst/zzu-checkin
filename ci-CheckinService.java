@@ -223,6 +223,53 @@ public class CheckinService extends AccessibilityService {
      * Handler 方案在华为上不可靠（服务被解绑重建时 post 的回调会丢），
      * 线程只依赖一个 volatile 布尔量，简单可预测。
      */
+    /**
+     * 礼貌延迟：如果当前前台不是你自己的应用（比如正在刷抖音），
+     * 先等最多 90 秒，等你这一段看完再接手，避免突然切屏。
+     * 桌面 / 系统界面 / 学习通 / 本应用 视为"空闲"，立刻开始。
+     */
+    private void waitIfUserBusy(int runId) {
+        try {
+            long deadline = System.currentTimeMillis() + 90000L;
+            boolean told = false;
+            while (running && workerGeneration == runId && System.currentTimeMillis() < deadline) {
+                AccessibilityNodeInfo root = getRootInActiveWindow();
+                String pkg = (root != null && root.getPackageName() != null)
+                        ? root.getPackageName().toString() : null;
+                if (politeIdle(pkg)) {
+                    if (told) {
+                        CheckinStatus.appendLog("你已经离开那个应用，开始打卡");
+                    }
+                    return;
+                }
+                if (!told) {
+                    told = true;
+                    CheckinStatus.appendLog("你正在用「" + pkg + "」，等 90 秒再打卡（不打断你）");
+                    CheckinStatus.setLastResult("等你看完这一段…");
+                }
+                Thread.sleep(3000);
+            }
+            if (told) {
+                CheckinStatus.appendLog("等待结束，开始打卡");
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 是否属于"可以不打扰直接动手"的场景。 */
+    private static boolean politeIdle(String pkg) {
+        if (pkg == null || pkg.length() == 0) {
+            return true;
+        }
+        String p = pkg.toLowerCase();
+        return p.equals("com.chaoxing.mobile")
+                || p.equals("com.zzu.checkin")
+                || p.equals("com.android.systemui")
+                || p.equals("android")
+                || p.contains("launcher")
+                || p.contains("systemui");
+    }
+
     private void startWorker() {
         if (worker != null && worker.isAlive()) {
             CheckinStatus.appendLog("工作线程已在运行，不重复启动");
@@ -231,6 +278,8 @@ public class CheckinService extends AccessibilityService {
         final int runId = ++workerGeneration;
         worker = new Thread(() -> {
             CheckinStatus.appendLog("工作线程启动 #" + runId);
+            // 礼貌延迟：你正在刷视频/看小说时，最多等 90 秒再动手，不突然切屏
+            waitIfUserBusy(runId);
             long lastBeat = 0;
             while (running && workerGeneration == runId) {
                 // 心跳：每 20 秒记一次 tickCount。
