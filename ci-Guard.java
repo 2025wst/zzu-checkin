@@ -110,11 +110,51 @@ public final class Guard extends Service {
             cancelAlert(ctx);
             return true;
         }
+        // 先尝试自愈：无障碍设置被系统清掉时，自己写回来（不用电脑、不用用户动手）
+        boolean healed = trySelfHeal(ctx);
+        if (healed && accessibilityAlive()) {
+            cancelAlert(ctx);
+            return true;
+        }
         // 进程刚起来时服务可能还在连接，给它一点时间，避免误报
         if (alert) {
             showA11yAlert(ctx);
         }
         return false;
+    }
+
+    /**
+     * 自愈：无障碍被系统清空时，把设置写回去。
+     *
+     * 前提是 App 有 WRITE_SECURE_SETTINGS（通过 adb 一次性授予）。
+     * 华为的智能资源调度会杀掉进程并清掉无障碍设置，这一层能自动救回来。
+     */
+    private static boolean trySelfHeal(Context ctx) {
+        if (ctx == null) {
+            return false;
+        }
+        try {
+            if (ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                return false;
+            }
+            String svc = ctx.getPackageName() + "/" + CheckinService.class.getName();
+            android.content.ContentResolver cr = ctx.getContentResolver();
+            String cur = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (cur != null && cur.contains(svc)) {
+                // 列表里有，但服务没连上：把总开关再顶一下
+                Settings.Secure.putString(cr, Settings.Secure.ACCESSIBILITY_ENABLED, "1");
+                return true;
+            }
+            String next = (cur == null || cur.length() == 0) ? svc : (cur + ":" + svc);
+            Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, next);
+            Settings.Secure.putString(cr, Settings.Secure.ACCESSIBILITY_ENABLED, "1");
+            CheckinStatus.appendLog("自愈：无障碍设置已被系统清空，已自动写回");
+            return true;
+        } catch (Throwable t) {
+            CheckinStatus.appendLog("自愈失败：" + t.getClass().getSimpleName());
+            return false;
+        }
     }
 
     public static void showA11yAlert(Context ctx) {
